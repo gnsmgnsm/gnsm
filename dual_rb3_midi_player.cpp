@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDoubleSpinBox>
 #include <QFileInfo>
 #include <QFileDialog>
 #include <QStandardPaths>
@@ -141,8 +142,11 @@ static uint32_t read_vlq(
 static std::vector<MidiEvent> parse_midi(
     const std::filesystem::path &path,
     int &ppq,
-    double &initial_bpm)
+    double &initial_bpm,
+    double playback_bpm = 0.0)
 {
+    if (!std::isfinite(playback_bpm) || playback_bpm < 0.0)
+        throw std::runtime_error("유효하지 않은 재생 BPM 값입니다.");
 
     std::ifstream in(path, std::ios::binary);
     if (!in)
@@ -280,8 +284,16 @@ static std::vector<MidiEvent> parse_midi(
                      [](const RawMidiNote &a, const RawMidiNote &b)
                      { return a.tick < b.tick; });
 
-    auto tick_to_ms = [&tempo_map, ppq](uint64_t target_tick)
+    auto tick_to_ms = [&tempo_map, ppq, playback_bpm](uint64_t target_tick)
     {
+        if (playback_bpm > 0.0)
+        {
+            const long double ms =
+                (static_cast<long double>(target_tick) * 60000.0L) /
+                (static_cast<long double>(ppq) * static_cast<long double>(playback_bpm));
+            return double(ms);
+        }
+
         long double elapsed_us = 0.0;
         uint64_t segment_tick = 0;
         uint32_t tempo = 500000;
@@ -476,7 +488,17 @@ public:
         midi_path_->setTextInteractionFlags(Qt::TextSelectableByMouse);
         mp3_path_ = new QLabel("MP3 파일을 선택하세요");
         mp3_path_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+        bpm_spin_ = new QDoubleSpinBox;
+        bpm_spin_->setRange(30.00, 300.00);
+        bpm_spin_->setDecimals(2);
+        bpm_spin_->setSingleStep(1.0);
+        bpm_spin_->setValue(120.0);
+        bpm_spin_->setSuffix(" BPM");
+
         bpm_label_ = new QLabel("MIDI 파일에서 자동 판독");
+        bpm_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
         auto *midi_select_btn = new QPushButton("MIDI 선택...");
         auto *mp3_select_btn = new QPushButton("MP3 선택...");
 
@@ -486,8 +508,9 @@ public:
         file_grid->addWidget(new QLabel("MP3 음악"), 1, 0);
         file_grid->addWidget(mp3_path_, 1, 1, 1, 2);
         file_grid->addWidget(mp3_select_btn, 1, 3);
-        file_grid->addWidget(new QLabel("MIDI BPM"), 2, 0);
-        file_grid->addWidget(bpm_label_, 2, 1);
+        file_grid->addWidget(new QLabel("재생 BPM"), 2, 0);
+        file_grid->addWidget(bpm_spin_, 2, 1);
+        file_grid->addWidget(bpm_label_, 2, 2, 1, 2);
 
         ready_hit_ms_[0] = make_time_spin(180);
         hit_ready_ms_[0] = make_time_spin(180);
@@ -582,11 +605,12 @@ public:
             int ppq = 0;
             double bpm = 0.0;
             try {
-                const auto parsed = parse_midi(file.toStdString(), ppq, bpm);
+                const auto parsed = parse_midi(file.toStdString(), ppq, bpm, 0.0);
                 if (parsed.empty()) throw std::runtime_error("지원하는 드럼 노트가 없습니다.");
-                bpm_label_->setText(QString("%1 BPM / PPQ %2 / 이벤트 %3개")
+                bpm_spin_->setValue(bpm);
+                bpm_label_->setText(QString("원본 %1 BPM / PPQ %2 / 이벤트 %3개")
                     .arg(bpm, 0, 'f', 2).arg(ppq).arg(parsed.size()));
-                append_log(QString("MIDI 선택: %1 / %2 BPM").arg(file).arg(bpm, 0, 'f', 2));
+                append_log(QString("MIDI 선택: %1 / 원본 %2 BPM").arg(file).arg(bpm, 0, 'f', 2));
             } catch (const std::exception& e) {
                 bpm_label_->setText("MIDI 분석 실패");
                 QMessageBox::critical(this, "MIDI 읽기 실패", e.what());
@@ -665,8 +689,9 @@ public:
             double bpm = 0.0;
             try
             {
-                const auto initial_events = parse_midi(midi_file_.toStdString(), ppq, bpm);
-                bpm_label_->setText(QString("%1 BPM / PPQ %2 / 이벤트 %3개")
+                const auto initial_events = parse_midi(midi_file_.toStdString(), ppq, bpm, 0.0);
+                bpm_spin_->setValue(bpm);
+                bpm_label_->setText(QString("원본 %1 BPM / PPQ %2 / 이벤트 %3개")
                                         .arg(bpm, 0, 'f', 2)
                                         .arg(ppq)
                                         .arg(initial_events.size()));
@@ -1232,12 +1257,22 @@ private:
             return;
         }
 
+        const double playback_bpm = bpm_spin_ ? bpm_spin_->value() : 0.0;
+        if (!std::isfinite(playback_bpm) || playback_bpm < 30.0 || playback_bpm > 300.0)
+        {
+            QMessageBox::warning(
+                this,
+                "BPM 입력 오류",
+                "재생 BPM은 30.00~300.00 범위의 유효한 값이어야 합니다.");
+            return;
+        }
+
         int ppq = 0;
         double midi_bpm = 0.0;
         try
         {
-            events_ = parse_midi(midi_file_.toStdString(), ppq, midi_bpm);
-            bpm_label_->setText(QString("%1 BPM / PPQ %2 / 이벤트 %3개")
+            events_ = parse_midi(midi_file_.toStdString(), ppq, midi_bpm, playback_bpm);
+            bpm_label_->setText(QString("원본 %1 BPM / PPQ %2 / 이벤트 %3개")
                                     .arg(midi_bpm, 0, 'f', 2)
                                     .arg(ppq)
                                     .arg(events_.size()));
@@ -1306,7 +1341,7 @@ private:
 
         append_log(
             QString("연주 시작: %1 BPM / PPQ %2 / 이벤트 %3개")
-                .arg(midi_bpm, 0, 'f', 2)
+                .arg(playback_bpm, 0, 'f', 2)
                 .arg(ppq)
                 .arg(events_.size()));
 
@@ -1968,6 +2003,7 @@ private:
 
     QLabel *midi_path_{};
     QLabel *mp3_path_{};
+    QDoubleSpinBox *bpm_spin_{};
     QLabel *bpm_label_{};
     QString midi_file_;
     QString mp3_file_;
