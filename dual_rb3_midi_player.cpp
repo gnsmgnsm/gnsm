@@ -251,8 +251,7 @@ static std::vector<MidiEvent> parse_midi(
             const uint8_t d1 = b[p++];
             const uint8_t d2 = data_count == 2 ? b[p++] : 0;
             if (command == 0x90 && d2 > 0 &&
-                (d1 == 36 || d1 == 38 || d1 == 40 ||
-                 d1 == 42 || d1 == 44 || d1 == 46))
+                (d1 == 36 || d1 == 37 || d1 == 46))
             {
                 raw_notes.push_back({tick, int(d1)});
             }
@@ -680,9 +679,9 @@ public:
 
         append_log("새 독립 MIDI 플레이어 시작");
         append_log(
-            "파일 MIDI: 36=kick.wav, 38/40=오른팔+snare.wav, 42/44/46=왼팔+hob.wav");
+            "파일 MIDI: 36=kick.wav, 37=오른팔 로봇, 46=왼팔 로봇");
         append_log(
-            "TD-02 실시간 MIDI: note 38=스네어, 46=하이햇 오디오 전용");
+            "TD-02 실시간 MIDI: note 38=snare.wav, 46=hob.wav (오디오 전용)");
         append_log(
             "로봇 READY→HIT 180ms 선행 / HIT→READY 180ms (GUI에서 조정 가능)");
     }
@@ -1519,9 +1518,9 @@ private:
                 {
                     int arm = -1;
 
-                    if (note == 38 || note == 40)
+                    if (note == 37)
                         arm = 1;
-                    else if (note == 42 || note == 44 || note == 46)
+                    else if (note == 46)
                         arm = 0;
 
                     if (arm < 0 || preroll_event_index[arm] >= 0)
@@ -1588,12 +1587,10 @@ private:
             score_clock_started_ = true;
 
             /*
-             * 액션 종류
-             * 36  : kick.wav
-             * 138 : snare.wav
-             * 146 : hob.wav
-             * 40  : 오른팔 HIT 사전 이동
-             * 46  : 왼팔 HIT 사전 이동
+            - 액션 종류
+            - 36 : kick.wav
+            - 37 : 오른팔 HIT 사전 이동
+            - 46 : 왼팔 HIT 사전 이동
              */
             std::vector<ScheduledAction> actions;
 
@@ -1610,35 +1607,21 @@ private:
                 bool right_robot = false;
                 bool left_robot = false;
                 bool kick = false;
-                bool snare = false;
-                bool hihat = false;
 
                 for (int note : e.notes)
                 {
                     if (note == 36)
                         kick = true;
 
-                    if (note == 38 || note == 40)
-                    {
+                    if (note == 37)
                         right_robot = true;
-                        snare = true;
-                    }
 
-                    if (note == 42 || note == 44 || note == 46)
-                    {
+                    if (note == 46)
                         left_robot = true;
-                        hihat = true;
-                    }
                 }
 
                 if (kick)
                     actions.push_back({e.milliseconds, e.milliseconds, 36});
-
-                if (snare)
-                    actions.push_back({e.milliseconds, e.milliseconds, 138});
-
-                if (hihat)
-                    actions.push_back({e.milliseconds, e.milliseconds, 146});
 
                 // 프리롤로 이미 처리한 이벤트는 이동 액션에서 제외한다.
                 if (right_robot &&
@@ -1648,7 +1631,7 @@ private:
                         0.0,
                         e.milliseconds - ready_hit_value_[1]);
 
-                    actions.push_back({due, e.milliseconds, 40});
+                    actions.push_back({due, e.milliseconds, 37});
                 }
 
                 if (left_robot &&
@@ -1734,21 +1717,7 @@ private:
                                 .arg(action.target_ms, 0, 'f', 1));
                         break;
 
-                    case 138:
-                        play_wav(ROOT / "sound/snare.wav");
-                        append_log(
-                            QString("MIDI %1ms: SNARE")
-                                .arg(action.target_ms, 0, 'f', 1));
-                        break;
-
-                    case 146:
-                        play_wav(ROOT / "sound/hob.wav");
-                        append_log(
-                            QString("MIDI %1ms: HI-HAT")
-                                .arg(action.target_ms, 0, 'f', 1));
-                        break;
-
-                    case 40:
+                    case 37:
                         append_log(
                             QString("MIDI %1ms: 오른팔 HIT 이동 시작")
                                 .arg(action.target_ms, 0, 'f', 1));
@@ -1929,7 +1898,7 @@ private:
 
         live_process_->start(
             "aseqdump",
-            {"-p", "32:0"});
+            {"-p", "24:0"});
 
         if (!live_process_->waitForStarted(1500))
         {
@@ -1989,10 +1958,10 @@ private:
             else if (note == 46)
             {
                 play_wav(
-                    ROOT / "sound/hihat.wav");
+                    ROOT / "sound/hob.wav");
 
                 append_log(
-                    "TD-02 live note 46: hihat.wav");
+                    "TD-02 live note 46: hob.wav");
             }
         }
     }
@@ -2067,3 +2036,4 @@ int main(int argc, char *argv[])
 
     return app.exec();
 }
+```[cite: 5]
